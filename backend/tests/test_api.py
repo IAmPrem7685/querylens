@@ -51,7 +51,17 @@ def test_sample_loader_and_connect_endpoints() -> None:
         }
         assert len(data["suggested_prompts"]) >= 2
 
-        # 2. Sample loader: unknown sample -> 404
+        # 2. Sample loader: enterprise_saas (6 tables) & unknown sample -> 404
+        saas_resp = client.post("/api/sessions/sample/enterprise_saas")
+        assert saas_resp.status_code == 200
+        assert {t["name"] for t in saas_resp.json()["profile"]["tables"]} == {
+            "accounts",
+            "invoices",
+            "product_usage_monthly",
+            "sales_reps",
+            "subscriptions",
+            "support_tickets",
+        }
         assert client.post("/api/sessions/sample/nonexistent").status_code == 404
 
         # 3. Connect via sqlite URI

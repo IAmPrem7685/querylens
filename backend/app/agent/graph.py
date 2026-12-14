@@ -51,7 +51,7 @@ def _get_llm(config: RunnableConfig) -> Any:
     llm = configurable.get("llm")
     if llm is not None:
         return llm
-    return get_chat_model(settings)
+    return get_chat_model(settings, api_key_override=configurable.get("api_key_override"))
 
 
 def _get_max_retries(config: RunnableConfig) -> int:

@@ -1,0 +1,27 @@
+{
+  "timestamp": "2026-12-14 11:27 UTC",
+  "provider": "google",
+  "model": "gemini-3.5-flash-lite",
+  "generation": {
+    "parallel_ms": 26477.62,
+    "parallel_widgets_ok": 6,
+    "parallel_widgets_total": 6,
+    "sequential_ms": 12392.09,
+    "sequential_widgets_ok": 6,
+    "sequential_widgets_total": 6,
+    "speedup_ratio": 0.47
+  },
+  "filtering": {
+    "filter_cases": 10,
+    "filter_accuracy": 100.0,
+    "filter_median_ms": 6.65,
+    "filter_p95_ms": 23.5,
+    "adversarial_cases": 6,
+    "adversarial_block_rate": 100.0
+  },
+  "surgical_edits": {
+    "edit_cases": 4,
+    "edit_classification_rate": 100.0,
+    "preservation_rate": 100.0
+  }
+}

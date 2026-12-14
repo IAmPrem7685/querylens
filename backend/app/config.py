@@ -31,6 +31,8 @@ class Settings(BaseSettings):
 
     max_upload_size_mb: int = Field(default=50, ge=1, le=500)
     session_ttl_minutes: int = Field(default=60, ge=5)
+    rate_limit_enabled: bool = True
+    rate_limit_requests_per_hour: int = Field(default=15, ge=1, le=10000)
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     sample_data_dir: Path = Field(
         default_factory=lambda: Path(__file__).resolve().parents[2] / "sample_data"

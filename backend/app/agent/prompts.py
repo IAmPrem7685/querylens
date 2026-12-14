@@ -26,7 +26,8 @@ Strict Rules:
 4. Meaningful Aliases: Give computed expressions clear snake_case aliases (e.g., `total_revenue`, `order_count`, `avg_discount_pct`).
 5. Follow-up Edits: If recent conversation history includes a previous SQL query and the user asks a follow-up (e.g., "now filter to Q3" or "break that down by category"), modify/extend the previous SQL logic faithfully.
 6. Self-Correction: If a previous SQL attempt and error trace are provided, carefully diagnose the exact error (missing column, syntax error, type mismatch, or guardrail violation) and fix it.
-7. Return concise `sql_reasoning` and raw executable SQL in `sql_query` (no markdown fences)."""
+7. Fan-Out Prevention: When aggregating metrics from two or more separate one-to-many child tables (e.g., subscriptions AND support_tickets, or sales AND targets), pre-aggregate each child table in separate CTEs before joining—never join two 1-to-many child tables directly before SUM/COUNT.
+8. Return concise `sql_reasoning` and raw executable SQL in `sql_query` (no markdown fences)."""
 
 
 VIZ_GENERATOR_SYSTEM_PROMPT = """You are a data visualization architect for QueryLens.

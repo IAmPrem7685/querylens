@@ -285,8 +285,213 @@ def generate_ecommerce_sqlite(output_path: Path) -> None:
     conn.close()
 
 
+def generate_enterprise_saas_sqlite(output_path: Path) -> None:
+    """Create a complex 6-table B2B SaaS database with nullable dates, self-joins, and multi-hop FKs."""
+    if output_path.exists():
+        output_path.unlink()
+
+    rng = random.Random(2026)
+    conn = sqlite3.connect(output_path)
+    cur = conn.cursor()
+
+    cur.executescript(
+        """
+        CREATE TABLE sales_reps (
+            rep_id INTEGER PRIMARY KEY,
+            rep_name TEXT NOT NULL,
+            manager_id INTEGER,
+            region TEXT NOT NULL,
+            quota_usd REAL NOT NULL,
+            FOREIGN KEY (manager_id) REFERENCES sales_reps(rep_id)
+        );
+
+        CREATE TABLE accounts (
+            account_id INTEGER PRIMARY KEY,
+            company_name TEXT NOT NULL,
+            industry TEXT NOT NULL,
+            region TEXT NOT NULL,
+            tier TEXT NOT NULL,
+            owner_rep_id INTEGER NOT NULL,
+            created_at DATE NOT NULL,
+            FOREIGN KEY (owner_rep_id) REFERENCES sales_reps(rep_id)
+        );
+
+        CREATE TABLE subscriptions (
+            subscription_id INTEGER PRIMARY KEY,
+            account_id INTEGER NOT NULL,
+            plan_name TEXT NOT NULL,
+            mrr_usd REAL NOT NULL,
+            billing_cycle TEXT NOT NULL,
+            status TEXT NOT NULL,
+            start_date DATE NOT NULL,
+            churn_date DATE,
+            FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+        );
+
+        CREATE TABLE invoices (
+            invoice_id INTEGER PRIMARY KEY,
+            subscription_id INTEGER NOT NULL,
+            account_id INTEGER NOT NULL,
+            issued_date DATE NOT NULL,
+            due_date DATE NOT NULL,
+            paid_date DATE,
+            subtotal_usd REAL NOT NULL,
+            tax_usd REAL NOT NULL,
+            discount_usd REAL NOT NULL,
+            total_usd REAL NOT NULL,
+            payment_status TEXT NOT NULL,
+            FOREIGN KEY (subscription_id) REFERENCES subscriptions(subscription_id),
+            FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+        );
+
+        CREATE TABLE support_tickets (
+            ticket_id INTEGER PRIMARY KEY,
+            account_id INTEGER NOT NULL,
+            created_date DATE NOT NULL,
+            resolved_date DATE,
+            priority TEXT NOT NULL,
+            category TEXT NOT NULL,
+            csat_score INTEGER,
+            FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+        );
+
+        CREATE TABLE product_usage_monthly (
+            usage_id INTEGER PRIMARY KEY,
+            account_id INTEGER NOT NULL,
+            usage_month DATE NOT NULL,
+            active_users INTEGER NOT NULL,
+            api_calls INTEGER NOT NULL,
+            storage_gb REAL NOT NULL,
+            FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+        );
+        """
+    )
+
+    regions = ["AMER", "EMEA", "APAC", "LATAM"]
+    # 4 regional managers + 12 AEs
+    reps = [
+        (1, "Maya Lin", None, "AMER", 450000.0),
+        (2, "Liam O'Connor", None, "EMEA", 400000.0),
+        (3, "Kenji Sato", None, "APAC", 350000.0),
+        (4, "Sofia Alvarez", None, "LATAM", 250000.0),
+    ]
+    rep_names = [
+        "Ethan Brooks", "Priya Sharma", "Noah Kim", "Chloe Martin",
+        "Lucas Silva", "Hannah Weber", "Arjun Rao", "Zoe Clark",
+        "Mateo Cruz", "Nadia Ali", "Owen Reid", "Mei Chen",
+    ]
+    for idx, name in enumerate(rep_names, start=5):
+        mgr_id = ((idx - 5) % 4) + 1
+        reg = regions[(idx - 5) % 4]
+        quota = rng.choice([180000.0, 220000.0, 260000.0, 300000.0])
+        reps.append((idx, name, mgr_id, reg, quota))
+    cur.executemany("INSERT INTO sales_reps VALUES (?, ?, ?, ?, ?)", reps)
+
+    industries = ["FinTech", "HealthTech", "E-Commerce", "Logistics", "SaaS", "Media"]
+    tiers = ["Enterprise", "Mid-Market", "SMB"]
+    prefixes = ["Apex", "Nova", "Vertex", "Pulse", "Stratos", "Cobalt", "Helix", "Orbit", "Lumen", "Kinetix"]
+    suffixes = ["Labs", "Systems", "Corp", "Cloud", "Dynamics", "Works", "Group", "AI", "Data", "Global"]
+
+    accounts = []
+    for aid in range(1, 101):
+        reg = rng.choice(regions)
+        region_reps = [r[0] for r in reps if r[3] == reg and r[2] is not None]
+        owner_id = rng.choice(region_reps)
+        tier = rng.choices(tiers, weights=[0.25, 0.40, 0.35])[0]
+        created = date(2023, 1, 1) + timedelta(days=rng.randint(0, 650))
+        cname = f"{rng.choice(prefixes)} {rng.choice(suffixes)} {aid}"
+        accounts.append((aid, cname, rng.choice(industries), reg, tier, owner_id, created.isoformat()))
+    cur.executemany("INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?, ?)", accounts)
+
+    plan_mrr = {"Starter": 299.0, "Growth": 899.0, "Scale": 2400.0, "Enterprise": 6500.0}
+    subscriptions = []
+    sub_id = 1
+    for aid in range(1, 101):
+        num_subs = 2 if aid % 5 == 0 else 1
+        tier = accounts[aid - 1][4]
+        for _ in range(num_subs):
+            if tier == "Enterprise":
+                plan = rng.choices(["Scale", "Enterprise"], weights=[0.3, 0.7])[0]
+            elif tier == "Mid-Market":
+                plan = rng.choices(["Growth", "Scale"], weights=[0.55, 0.45])[0]
+            else:
+                plan = rng.choices(["Starter", "Growth"], weights=[0.7, 0.3])[0]
+            mrr = plan_mrr[plan] * rng.choice([0.9, 1.0, 1.15])
+            cycle = rng.choice(["Monthly", "Monthly", "Annual"])
+            status = rng.choices(["Active", "Churned", "Paused", "Trial"], weights=[0.66, 0.20, 0.08, 0.06])[0]
+            start = date(2024, 1, 1) + timedelta(days=rng.randint(0, 480))
+            churn_dt = (start + timedelta(days=rng.randint(45, 240))).isoformat() if status == "Churned" else None
+            subscriptions.append((sub_id, aid, plan, round(mrr, 2), cycle, status, start.isoformat(), churn_dt))
+            sub_id += 1
+    cur.executemany("INSERT INTO subscriptions VALUES (?, ?, ?, ?, ?, ?, ?, ?)", subscriptions)
+
+    invoices = []
+    inv_id = 1
+    for sid, aid, plan, mrr, cycle, status, start_s, _ in subscriptions:
+        # Leave some Trial subscriptions with 0 invoices for anti-join testing
+        if status == "Trial" and aid % 2 == 0:
+            continue
+        start_d = date.fromisoformat(start_s)
+        n_inv = 2 if cycle == "Annual" else rng.randint(4, 9)
+        for m_off in range(n_inv):
+            issued = start_d + timedelta(days=30 * m_off)
+            if issued > date(2025, 11, 30):
+                break
+            due = issued + timedelta(days=30)
+            subtotal = round(mrr * (12 if cycle == "Annual" else 1), 2)
+            discount = round(subtotal * rng.choice([0.0, 0.0, 0.05, 0.10]), 2)
+            tax = round((subtotal - discount) * 0.08, 2)
+            total = round(subtotal - discount + tax, 2)
+            p_status = rng.choices(["Paid", "Overdue", "Pending", "Void"], weights=[0.74, 0.12, 0.09, 0.05])[0]
+            paid = (issued + timedelta(days=rng.randint(2, 28))).isoformat() if p_status == "Paid" else None
+            invoices.append((
+                inv_id, sid, aid, issued.isoformat(), due.isoformat(), paid,
+                subtotal, tax, discount, total, p_status
+            ))
+            inv_id += 1
+    cur.executemany("INSERT INTO invoices VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", invoices)
+
+    tickets = []
+    t_cats = ["Billing", "API", "Onboarding", "Performance", "Security"]
+    t_pris = ["P1-Critical", "P2-High", "P3-Medium", "P4-Low"]
+    for tid in range(1, 421):
+        aid = rng.randint(1, 100)
+        # Leave accounts 95..100 without tickets for anti-join queries
+        if aid >= 95:
+            aid -= 10
+        created = date(2024, 6, 1) + timedelta(days=rng.randint(0, 520))
+        is_resolved = rng.random() < 0.82
+        resolved = (created + timedelta(days=rng.randint(1, 18))).isoformat() if is_resolved else None
+        csat = rng.choices([1, 2, 3, 4, 5], weights=[0.05, 0.10, 0.18, 0.35, 0.32])[0] if is_resolved and rng.random() < 0.78 else None
+        tickets.append((
+            tid, aid, created.isoformat(), resolved,
+            rng.choices(t_pris, weights=[0.12, 0.25, 0.40, 0.23])[0],
+            rng.choice(t_cats),
+            csat,
+        ))
+    cur.executemany("INSERT INTO support_tickets VALUES (?, ?, ?, ?, ?, ?, ?)", tickets)
+
+    usage_rows = []
+    uid = 1
+    months = [date(2025, m, 1).isoformat() for m in range(1, 7)]
+    for aid in range(1, 101):
+        tier = accounts[aid - 1][4]
+        base_users = 120 if tier == "Enterprise" else (40 if tier == "Mid-Market" else 10)
+        for m_str in months:
+            users = max(1, int(base_users * rng.uniform(0.7, 1.4)))
+            calls = users * rng.randint(450, 2200)
+            storage = round(users * rng.uniform(1.2, 5.5), 2)
+            usage_rows.append((uid, aid, m_str, users, calls, storage))
+            uid += 1
+    cur.executemany("INSERT INTO product_usage_monthly VALUES (?, ?, ?, ?, ?, ?)", usage_rows)
+
+    conn.commit()
+    conn.close()
+
+
 if __name__ == "__main__":
     SAMPLE_DIR.mkdir(parents=True, exist_ok=True)
     generate_messy_sales_xlsx(SAMPLE_DIR / "messy_sales.xlsx")
     generate_ecommerce_sqlite(SAMPLE_DIR / "ecommerce.sqlite")
+    generate_enterprise_saas_sqlite(SAMPLE_DIR / "enterprise_saas.sqlite")
     print(f"Generated sample datasets in {SAMPLE_DIR}")

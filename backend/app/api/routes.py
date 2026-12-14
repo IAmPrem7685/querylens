@@ -21,6 +21,8 @@ from pydantic import BaseModel, Field
 from app.agent.chart_builder import build_plotly_figure
 from app.agent.graph import compile_agent_graph
 from app.agent.state import ChartSpec, create_initial_state
+from app.api.dashboard_routes import dashboard_router
+from app.api.rate_limit import enforce_llm_rate_limit, resolve_api_key_override
 from app.config import settings
 from app.data.ingestor import ingest_file, ingest_postgres, ingest_sqlite
 from app.data.profiler import profile_database
@@ -34,6 +36,8 @@ _SAMPLE_FILES = {
     "sales": "messy_sales.xlsx",
     "messy_sales": "messy_sales.xlsx",
     "ecommerce": "ecommerce.sqlite",
+    "enterprise_saas": "enterprise_saas.sqlite",
+    "saas": "enterprise_saas.sqlite",
 }
 
 _NODE_LABELS = {
@@ -235,6 +239,9 @@ def connect_database(payload: ConnectRequest) -> SessionResponse:
 
 @router.post("/query/stream")
 async def stream_query(payload: QueryStreamRequest, request: Request) -> StreamingResponse:
+    api_key_override = resolve_api_key_override(request)
+    enforce_llm_rate_limit(request, api_key_override=api_key_override)
+
     try:
         sess = session_store.get_session(payload.session_id)
     except SessionNotFoundError as exc:
@@ -283,6 +290,7 @@ async def stream_query(payload: QueryStreamRequest, request: Request) -> Streami
                 "max_retries": settings.max_agent_retries,
                 "default_limit": settings.sql_default_limit,
                 "timeout_seconds": settings.sql_query_timeout_seconds,
+                "api_key_override": api_key_override,
             }
             if llm_override is not None:
                 configurable["llm"] = llm_override
@@ -509,3 +517,6 @@ def export_latest_csv(session_id: str) -> StreamingResponse:
             "Content-Disposition": f'attachment; filename="querylens_{session_id}.csv"',
         },
     )
+
+
+router.include_router(dashboard_router)

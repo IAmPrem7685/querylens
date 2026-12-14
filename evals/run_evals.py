@@ -25,6 +25,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.agent.graph import compile_agent_graph  # noqa: E402
+from app.agent.llm import get_chat_model  # noqa: E402
 from app.agent.state import create_initial_state  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.data.ingestor import ingest_file  # noqa: E402
@@ -34,6 +35,7 @@ from app.data.schemas import DatabaseProfile  # noqa: E402
 SAMPLE_DATASETS = {
     "ecommerce": ROOT_DIR / "sample_data" / "ecommerce.sqlite",
     "sales": ROOT_DIR / "sample_data" / "messy_sales.xlsx",
+    "enterprise_saas": ROOT_DIR / "sample_data" / "enterprise_saas.sqlite",
 }
 
 
@@ -187,6 +189,8 @@ def _invoke_with_rate_limit_retry(
             return res, round((time.perf_counter() - t0) * 1000.0, 2)
         except Exception as exc:
             msg = str(exc)
+            if "PerDay" in msg or "retryDelay': '" in msg and "h" in msg:
+                raise
             if ("429" in msg or "RESOURCE_EXHAUSTED" in msg) and attempt < 3:
                 match = re.search(r"retry in (\d+(?:\.\d+)?)s", msg, re.IGNORECASE)
                 delay = float(match.group(1)) + 2.0 if match else 48.0
@@ -413,11 +417,28 @@ def main() -> None:
         help="Optional pause between cases to stay within free-tier RPM limits.",
     )
     parser.add_argument(
+        "--provider",
+        choices=["google", "openai", "ollama"],
+        default=None,
+        help="Optional LLM provider override (defaults to .env LLM_PROVIDER).",
+    )
+    parser.add_argument(
+        "--model",
+        type=str,
+        default=None,
+        help="Optional LLM model override (defaults to .env LLM_MODEL).",
+    )
+    parser.add_argument(
         "--dry-run-ground-truth",
         action="store_true",
         help="Validate all ground-truth SQL queries against DuckDB without calling the LLM.",
     )
     args = parser.parse_args()
+
+    if args.provider:
+        settings.llm_provider = args.provider
+    if args.model:
+        settings.llm_model = args.model
 
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
     if args.limit is not None:
@@ -427,6 +448,8 @@ def main() -> None:
         verify_ground_truth(cases)
         return
 
+    # Instantiate once to fail fast if provider/key config is invalid.
+    _ = get_chat_model(settings)
     report = run_benchmark(cases, args.output, pace_seconds=args.pace_seconds)
     print("\n" + report)
 

@@ -3,10 +3,12 @@ import Plotly from "plotly.js-dist-min";
 import createPlotlyComponent from "react-plotly.js/factory";
 import {
   BarChart3,
+  Check,
   Code2,
   Download,
   ImageDown,
   Loader2,
+  Pin,
   Sparkles,
 } from "lucide-react";
 import { getExportCsvUrl } from "../api/client";
@@ -31,6 +33,8 @@ interface ChartCanvasProps {
   inspectorOpen: boolean;
   onToggleInspector: () => void;
   onSwitchChartType: (nextSpec: ChartSpec) => Promise<void>;
+  onPinToDashboard?: (result: QueryResultPayload) => Promise<void>;
+  onPointClick?: (clickedValue: string) => void;
 }
 
 export function ChartCanvas({
@@ -39,9 +43,25 @@ export function ChartCanvas({
   inspectorOpen,
   onToggleInspector,
   onSwitchChartType,
+  onPinToDashboard,
+  onPointClick,
 }: ChartCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [recharting, setRecharting] = useState(false);
+  const [pinning, setPinning] = useState(false);
+  const [pinnedJustNow, setPinnedJustNow] = useState(false);
+
+  const handlePin = async () => {
+    if (!result || !onPinToDashboard || pinning) return;
+    setPinning(true);
+    try {
+      await onPinToDashboard(result);
+      setPinnedJustNow(true);
+      setTimeout(() => setPinnedJustNow(false), 1800);
+    } finally {
+      setPinning(false);
+    }
+  };
 
   const handleChartTypeChange = async (newType: ChartType) => {
     if (!result?.chart_spec || recharting) return;
@@ -162,6 +182,28 @@ export function ChartCanvas({
             <Code2 className="h-3.5 w-3.5" />
             Inspect SQL
           </button>
+
+          {onPinToDashboard && result.sql_query && result.chart_spec && (
+            <button
+              type="button"
+              disabled={pinning}
+              onClick={() => void handlePin()}
+              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                pinnedJustNow
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                  : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+              }`}
+            >
+              {pinning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : pinnedJustNow ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Pin className="h-3.5 w-3.5" />
+              )}
+              {pinnedJustNow ? "Pinned" : "Pin to Dashboard"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -188,6 +230,17 @@ export function ChartCanvas({
           }}
           useResizeHandler
           style={{ width: "100%", height: "100%" }}
+          onClick={
+            onPointClick
+              ? (eventData) => {
+                  const pt = eventData?.points?.[0] as
+                    | { x?: unknown; label?: unknown }
+                    | undefined;
+                  const val = pt?.label ?? pt?.x;
+                  if (val != null) onPointClick(String(val));
+                }
+              : undefined
+          }
         />
       </div>
     </div>

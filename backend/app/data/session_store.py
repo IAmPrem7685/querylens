@@ -13,6 +13,7 @@ from typing import Any
 import duckdb
 
 from app.config import settings
+from app.dashboard.schemas import DashboardManifest
 from app.data.schemas import DatabaseProfile
 
 
@@ -30,6 +31,7 @@ class SessionData:
     chat_history: list[dict[str, Any]] = field(default_factory=list)
     latest_result_columns: list[str] = field(default_factory=list)
     latest_result_rows: list[dict[str, Any]] = field(default_factory=list)
+    active_dashboard: DashboardManifest | None = None
     temp_dir: Path | None = None
     created_at: float = field(default_factory=time.time)
     last_accessed: float = field(default_factory=time.time)

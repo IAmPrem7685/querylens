@@ -97,3 +97,88 @@ export interface ChatTurn {
   result?: QueryResultPayload;
   error?: string;
 }
+
+// --- V2 Dashboard Studio Types ---
+
+export type DashboardPersona = "executive" | "product" | "operations";
+
+export type FilterType = "date_range" | "categorical" | "numeric_range";
+
+export interface FilterDefinition {
+  id: string;
+  table: string;
+  column: string;
+  filter_type: FilterType;
+  label: string;
+  options: unknown[];
+  min_val?: string | number | null;
+  max_val?: string | number | null;
+}
+
+export interface ActiveFilter {
+  table: string;
+  column: string;
+  filter_type: FilterType;
+  values: unknown[];
+  min_val?: string | number | null;
+  max_val?: string | number | null;
+  source: "global" | "cross_filter";
+}
+
+export interface DashboardWidget {
+  id: string;
+  title: string;
+  kind: "kpi" | "chart";
+  col_span: 3 | 4 | 6 | 12;
+  base_sql?: string | null;
+  effective_sql?: string | null;
+  bound_tables: string[];
+  chart_spec?: ChartSpec | null;
+  plotly_figure?: PlotlyFigure | null;
+  kpi_value?: string | number | null;
+  kpi_delta?: string | null;
+  insight_summary?: string | null;
+  result_columns: string[];
+  result_rows: Record<string, unknown>[];
+  row_count: number;
+  retry_count: number;
+  error?: string | null;
+  loading?: boolean;
+}
+
+export interface DashboardManifest {
+  dashboard_id: string;
+  title: string;
+  description: string;
+  persona: string;
+  filters: FilterDefinition[];
+  active_filters: ActiveFilter[];
+  widgets: DashboardWidget[];
+}
+
+export interface DashboardPatchOp {
+  action: "add_widget" | "modify_widget" | "remove_widget" | "add_filter" | "regenerate_all";
+  target_widget_id?: string | null;
+  instruction: string;
+  filter_column?: string | null;
+}
+
+export interface DriverContribution {
+  dimension: string;
+  value: string;
+  baseline_value: number;
+  selected_value: number;
+  delta: number;
+  pct_impact: number;
+}
+
+export interface SpikeExplanation {
+  selected_x: string;
+  metric_column: string;
+  selected_metric_value: number;
+  baseline_metric_value: number;
+  delta: number;
+  pct_change?: number | null;
+  drivers: DriverContribution[];
+  narrative: string;
+}

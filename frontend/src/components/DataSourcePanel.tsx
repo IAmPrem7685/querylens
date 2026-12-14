@@ -17,7 +17,7 @@ interface DataSourcePanelProps {
   loading: boolean;
   error: string | null;
   onUploadFile: (file: File) => Promise<void>;
-  onLoadSample: (sample: "sales" | "ecommerce") => Promise<void>;
+  onLoadSample: (sample: "sales" | "ecommerce" | "enterprise_saas") => Promise<void>;
   onConnectUri: (uri: string, schema: string) => Promise<void>;
 }
 
@@ -142,6 +142,20 @@ export function DataSourcePanel({
             >
               <Database className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
               <span className="truncate">Ecommerce DB</span>
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void onLoadSample("enterprise_saas")}
+              className="col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-left text-xs font-medium text-slate-700 shadow-2xs transition hover:border-blue-300 hover:bg-blue-50/50 disabled:opacity-50"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <Database className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                Enterprise SaaS DB
+              </span>
+              <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
+                6 tables
+              </span>
             </button>
           </div>
         </div>
