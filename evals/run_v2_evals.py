@@ -485,7 +485,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--provider",
-        choices=["google", "openai", "ollama"],
+        choices=["google", "openai", "ollama", "nvidia"],
         default=None,
     )
     parser.add_argument("--model", type=str, default=None)

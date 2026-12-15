@@ -418,7 +418,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--provider",
-        choices=["google", "openai", "ollama"],
+        choices=["google", "openai", "ollama", "nvidia"],
         default=None,
         help="Optional LLM provider override (defaults to .env LLM_PROVIDER).",
     )

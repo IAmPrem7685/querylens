@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Filter, Loader2, X, Zap } from "lucide-react";
 import type { ActiveFilter, FilterDefinition } from "../types";
 
@@ -18,6 +18,33 @@ export function FilterBar({
   onUpdateFilters,
 }: FilterBarProps) {
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
+  const openDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openDropdownId) return;
+
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        openDropdownRef.current &&
+        !openDropdownRef.current.contains(event.target as Node)
+      ) {
+        setOpenDropdownId(null);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpenDropdownId(null);
+      }
+    };
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openDropdownId]);
 
   if (filters.length === 0 && activeFilters.length === 0) return null;
 
@@ -114,7 +141,11 @@ export function FilterBar({
               const selectedCount = active?.values.length ?? 0;
               const isOpen = openDropdownId === def.id;
               return (
-                <div key={def.id} className="relative">
+                <div
+                  key={def.id}
+                  ref={isOpen ? openDropdownRef : null}
+                  className="relative"
+                >
                   <button
                     type="button"
                     onClick={() => setOpenDropdownId(isOpen ? null : def.id)}

@@ -18,12 +18,14 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    llm_provider: Literal["google", "openai", "ollama"] = "google"
+    llm_provider: Literal["google", "openai", "ollama", "nvidia"] = "google"
     llm_model: str = "gemini-3.5-flash-lite"
 
     google_api_key: str | None = None
     openai_api_key: str | None = None
     ollama_base_url: str = "http://localhost:11434"
+    nvidia_api_key: str | None = None
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
 
     sql_query_timeout_seconds: int = Field(default=10, ge=1, le=120)
     sql_default_limit: int = Field(default=5000, ge=1, le=50000)
