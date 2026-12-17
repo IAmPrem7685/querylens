@@ -14,7 +14,9 @@ import duckdb
 
 from app.config import settings
 from app.dashboard.schemas import DashboardManifest
-from app.data.schemas import DatabaseProfile
+from app.data.schemas import DatabaseProfile, SemanticNote
+
+MAX_GLOSSARY_ENTRIES = 30
 
 
 class SessionNotFoundError(KeyError):
@@ -32,10 +34,22 @@ class SessionData:
     latest_result_columns: list[str] = field(default_factory=list)
     latest_result_rows: list[dict[str, Any]] = field(default_factory=list)
     active_dashboard: DashboardManifest | None = None
+    semantic_notes: dict[str, SemanticNote] = field(default_factory=dict)
     temp_dir: Path | None = None
     created_at: float = field(default_factory=time.time)
     last_accessed: float = field(default_factory=time.time)
     lock: threading.RLock = field(default_factory=threading.RLock)
+
+    def get_prompt_context(
+        self, allowed_tables: set[str] | list[str] | None = None
+    ) -> str:
+        """Render schema prompt context including active session semantic notes and metric rules."""
+        with self.lock:
+            notes_snapshot = dict(self.semantic_notes)
+        return self.profile.to_prompt_context(
+            semantic_notes=notes_snapshot or None,
+            allowed_tables=allowed_tables,
+        )
 
     def close(self) -> None:
         """Close the DuckDB connection and remove any temporary upload directory."""

@@ -36,7 +36,7 @@ from app.dashboard.schemas import (
     DashboardWidget,
     FilterDefinition,
 )
-from app.data.schemas import DatabaseProfile
+from app.data.schemas import DatabaseProfile, SemanticNote
 
 _PLANNER_SYSTEM_PROMPT = """You are a senior analytics dashboard architect for QueryLens.
 
@@ -47,7 +47,8 @@ Given a database schema, persona, and optional user request, plan a cohesive, no
 Rules:
 1. Only propose metrics and dimensions grounded in the provided schema.
 2. Give each widget a short unique slug id (e.g. "kpi_revenue", "chart_trend", "chart_category").
-3. Keep analytical_goal specific and self-contained so a SQL generator can write exact DuckDB SQL for that single widget."""
+3. Keep analytical_goal specific and self-contained so a SQL generator can write exact DuckDB SQL for that single widget.
+4. Treat column notes, synonyms, and Business Glossary / Rules in the schema context as authoritative business definitions and apply their exact filters/formulas over default assumptions."""
 
 _PATCH_ROUTER_SYSTEM_PROMPT = """You are a surgical dashboard editor for QueryLens.
 
@@ -449,6 +450,7 @@ def classify_dashboard_edit(
     manifest: DashboardManifest,
     profile: DatabaseProfile,
     llm: BaseChatModel,
+    semantic_notes: dict[str, SemanticNote] | None = None,
 ) -> DashboardPatchOp:
     """Route a conversational dashboard edit into a surgical DashboardPatchOp."""
     router_llm = llm.with_structured_output(DashboardPatchOp)
@@ -462,7 +464,7 @@ def classify_dashboard_edit(
         f"## Current Dashboard\nTitle: {manifest.title}\n"
         f"Widgets: {json.dumps(widget_summary)}\n"
         f"Filters: {json.dumps(filter_summary)}\n\n"
-        f"## Available Schema\n{profile.to_prompt_context()}\n\n"
+        f"## Available Schema\n{profile.to_prompt_context(semantic_notes=semantic_notes)}\n\n"
         f"## User Edit Instruction\n{instruction}"
     )
     return router_llm.invoke(
@@ -483,8 +485,10 @@ def apply_dashboard_patch(
     max_retries: int = 3,
     default_limit: int = 5000,
     timeout_seconds: int = 10,
+    semantic_notes: dict[str, SemanticNote] | None = None,
 ) -> DashboardManifest:
     """Apply a surgical DashboardPatchOp while preserving untouched widgets identically."""
+    schema_context = profile.to_prompt_context(semantic_notes=semantic_notes)
     schema_columns = {
         t.name.lower(): {c.name.lower() for c in t.columns}
         for t in profile.tables
@@ -558,7 +562,7 @@ def apply_dashboard_patch(
         )
         updated_widget = build_single_widget(
             widget_plan=plan,
-            database_profile=profile.to_prompt_context(),
+            database_profile=schema_context,
             llm=llm,
             conn=conn,
             lock=lock,
@@ -588,7 +592,7 @@ def apply_dashboard_patch(
         )
         new_widget = build_single_widget(
             widget_plan=plan,
-            database_profile=profile.to_prompt_context(),
+            database_profile=schema_context,
             llm=llm,
             conn=conn,
             lock=lock,
@@ -607,7 +611,7 @@ def apply_dashboard_patch(
             "session_id": "regen",
             "user_prompt": patch.instruction,
             "persona": manifest.persona,
-            "database_profile": profile.to_prompt_context(),
+            "database_profile": schema_context,
             "dashboard_title": "",
             "dashboard_description": "",
             "widget_specs": [],

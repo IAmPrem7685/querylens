@@ -182,3 +182,25 @@ export interface SpikeExplanation {
   drivers: DriverContribution[];
   narrative: string;
 }
+
+// --- V2.1 Schema Explorer Pro & Business Glossary ---
+
+export type SemanticNoteTargetType = "table" | "column" | "metric";
+
+export interface SemanticNote {
+  target_type: SemanticNoteTargetType;
+  target_key: string;
+  description: string;
+  synonyms: string[];
+}
+
+export interface TablePreviewResponse {
+  table_name: string;
+  total_rows: number;
+  columns: string[];
+  rows: Record<string, unknown>[];
+}
+
+export interface GlossaryResponse {
+  notes: SemanticNote[];
+}

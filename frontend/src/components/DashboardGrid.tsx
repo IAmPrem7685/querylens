@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import Plotly from "plotly.js-dist-min";
 import createPlotlyComponent from "react-plotly.js/factory";
 import {
@@ -15,6 +15,47 @@ import type { ChartType, DashboardWidget } from "../types";
 import { KpiCard } from "./KpiCard";
 
 const Plot = createPlotlyComponent(Plotly);
+
+const PLOT_CONFIG = {
+  responsive: true,
+  displaylogo: false,
+  modeBarButtonsToRemove: ["lasso2d", "select2d"] as never,
+};
+
+interface MemoPlotProps {
+  figure: NonNullable<DashboardWidget["plotly_figure"]>;
+  onPointSelected: (val: string) => void;
+}
+
+const MemoPlot = memo(function MemoPlot({
+  figure,
+  onPointSelected,
+}: MemoPlotProps) {
+  const layout = useMemo(
+    () => ({
+      ...(figure.layout as Record<string, unknown>),
+      autosize: true,
+      margin: { l: 48, r: 18, t: 36, b: 44 },
+    }),
+    [figure.layout]
+  );
+
+  return (
+    <Plot
+      data={figure.data as never}
+      layout={layout}
+      config={PLOT_CONFIG}
+      useResizeHandler
+      style={{ width: "100%", height: "100%" }}
+      onClick={(eventData) => {
+        const pt = eventData?.points?.[0] as { x?: unknown; label?: unknown } | undefined;
+        const rawVal = pt?.label ?? pt?.x;
+        if (rawVal == null) return;
+        onPointSelected(String(rawVal));
+      }}
+    />
+  );
+});
 
 const QUICK_CHART_TYPES: { value: ChartType; label: string }[] = [
   { value: "bar", label: "Bar" },
@@ -219,31 +260,11 @@ export function DashboardGrid({
                   </div>
                 </div>
               ) : widget.plotly_figure ? (
-                <Plot
-                  data={widget.plotly_figure.data as never}
-                  layout={{
-                    ...(widget.plotly_figure.layout as Record<string, unknown>),
-                    autosize: true,
-                    margin: { l: 48, r: 18, t: 36, b: 44 },
-                  }}
-                  config={{
-                    responsive: true,
-                    displaylogo: false,
-                    modeBarButtonsToRemove: ["lasso2d", "select2d"],
-                  }}
-                  useResizeHandler
-                  style={{ width: "100%", height: "100%" }}
-                  onClick={(eventData) => {
-                    const pt = eventData?.points?.[0] as
-                      | { x?: unknown; label?: unknown }
-                      | undefined;
-                    const rawVal = pt?.label ?? pt?.x;
-                    if (rawVal == null) return;
-                    const valStr = String(rawVal);
+                <MemoPlot
+                  figure={widget.plotly_figure}
+                  onPointSelected={(valStr) => {
                     setSelectedPoints((prev) => ({ ...prev, [widget.id]: valStr }));
-
-                    const cType = widget.chart_spec?.chart_type;
-                    if (cType === "bar" || cType === "pie") {
+                    if (activeChartType === "bar" || activeChartType === "pie") {
                       onCrossFilterPoint(widget, valStr);
                     } else {
                       onExplainPoint(widget, valStr);

@@ -433,8 +433,24 @@ def ingest_csv(conn: duckdb.DuckDBPyConnection, file_path: Path) -> IngestionRes
     )
 
 
+_MATERIALIZE_SQLITE_MAX_ROWS = 250_000
+_MATERIALIZE_POSTGRES_MAX_ROWS = 100_000
+
+
+def _table_within_row_cap(
+    conn: duckdb.DuckDBPyConnection,
+    qualified_source: str,
+    max_rows: int,
+) -> bool:
+    """Fast bounded check whether an attached external table fits within the in-memory cache cap."""
+    row = conn.execute(
+        f"SELECT COUNT(*) FROM (SELECT 1 FROM {qualified_source} LIMIT {max_rows + 1})"
+    ).fetchone()
+    return int(row[0]) <= max_rows
+
+
 def ingest_sqlite(conn: duckdb.DuckDBPyConnection, sqlite_path: Path) -> IngestionResult:
-    """Connect a SQLite database read-only into DuckDB (via ATTACH or read-only reflection)."""
+    """Connect a SQLite database read-only into DuckDB (caching tables in memory when bounded)."""
     if not sqlite_path.exists():
         raise FileNotFoundError(f"SQLite database not found: {sqlite_path}")
 
@@ -468,16 +484,25 @@ def ingest_sqlite(conn: duckdb.DuckDBPyConnection, sqlite_path: Path) -> Ingesti
         attached_natively = False
 
     if attached_natively:
+        all_materialized = True
         for raw_name in raw_table_names:
             safe_name = deduplicate_names(
                 used_names + [sanitize_identifier(raw_name, fallback="table", prefix_digit="t_")]
             )[-1]
             used_names.append(safe_name)
             escaped_raw = raw_name.replace('"', '""')
-            conn.execute(
-                f'CREATE OR REPLACE VIEW "{safe_name}" AS SELECT * FROM ext_sqlite."{escaped_raw}"'
-            )
+            qualified = f'ext_sqlite."{escaped_raw}"'
+            if _table_within_row_cap(conn, qualified, _MATERIALIZE_SQLITE_MAX_ROWS):
+                conn.execute(f'CREATE OR REPLACE TABLE "{safe_name}" AS SELECT * FROM {qualified}')
+            else:
+                all_materialized = False
+                conn.execute(f'CREATE OR REPLACE VIEW "{safe_name}" AS SELECT * FROM {qualified}')
             result.table_sources[safe_name] = raw_name
+        if all_materialized:
+            try:
+                conn.execute("DETACH ext_sqlite")
+            except duckdb.Error:
+                pass
         return result
 
     # Offline / extension-free fallback: load read-only via SQLite URI into DuckDB tables.
@@ -523,6 +548,7 @@ def ingest_postgres(conn: duckdb.DuckDBPyConnection, uri: str, schema: str = "pu
             [schema],
         ).fetchall()
         used_names: list[str] = []
+        all_materialized = True
         for (raw_name,) in rows:
             safe_name = deduplicate_names(
                 used_names + [sanitize_identifier(raw_name, fallback="table", prefix_digit="t_")]
@@ -530,11 +556,19 @@ def ingest_postgres(conn: duckdb.DuckDBPyConnection, uri: str, schema: str = "pu
             used_names.append(safe_name)
             escaped_raw = raw_name.replace('"', '""')
             escaped_schema = schema.replace('"', '""')
-            conn.execute(
-                f'CREATE OR REPLACE VIEW "{safe_name}" AS SELECT * FROM ext_postgres."{escaped_schema}"."{escaped_raw}"'
-            )
+            qualified = f'ext_postgres."{escaped_schema}"."{escaped_raw}"'
+            if _table_within_row_cap(conn, qualified, _MATERIALIZE_POSTGRES_MAX_ROWS):
+                conn.execute(f'CREATE OR REPLACE TABLE "{safe_name}" AS SELECT * FROM {qualified}')
+            else:
+                all_materialized = False
+                conn.execute(f'CREATE OR REPLACE VIEW "{safe_name}" AS SELECT * FROM {qualified}')
             result.table_sources[safe_name] = raw_name
         if result.table_sources:
+            if all_materialized:
+                try:
+                    conn.execute("DETACH ext_postgres")
+                except duckdb.Error:
+                    pass
             return result
     except duckdb.Error:
         pass

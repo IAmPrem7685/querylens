@@ -345,14 +345,24 @@ def apply_filters_to_sql(
     active_filters: list[ActiveFilter],
     schema_columns: dict[str, set[str]],
     default_limit: int = 5000,
+    skip_base_validation: bool = False,
 ) -> str:
     """Deterministically inject ActiveFilters into matching exp.Table nodes via AST subqueries."""
-    validation = validate_and_sanitize_sql(base_sql, default_limit=default_limit)
-    if not validation.is_valid or not validation.safe_sql:
-        raise ValueError(f"Cannot filter invalid base SQL: {validation.error}")
+    if skip_base_validation:
+        candidate_sql = base_sql
+    else:
+        validation = validate_and_sanitize_sql(base_sql, default_limit=default_limit)
+        if not validation.is_valid or not validation.safe_sql:
+            raise ValueError(f"Cannot filter invalid base SQL: {validation.error}")
+        candidate_sql = validation.safe_sql
 
     if not active_filters:
-        return validation.safe_sql
+        if skip_base_validation:
+            rechecked = validate_and_sanitize_sql(candidate_sql, default_limit=default_limit)
+            if not rechecked.is_valid or not rechecked.safe_sql:
+                raise ValueError(f"Cannot filter invalid base SQL: {rechecked.error}")
+            return rechecked.safe_sql
+        return candidate_sql
 
     normalized_schema = {
         tbl.lower(): {col.lower() for col in cols}
@@ -374,9 +384,9 @@ def apply_filters_to_sql(
             predicates_by_table.setdefault(tbl_key, []).append(pred)
 
     if not predicates_by_table:
-        return validation.safe_sql
+        return candidate_sql
 
-    tree = sqlglot.parse_one(validation.safe_sql, read="duckdb")
+    tree = sqlglot.parse_one(candidate_sql, read="duckdb")
     cte_names = {
         cte.alias_or_name.lower()
         for cte in tree.find_all(exp.CTE)
@@ -461,6 +471,7 @@ def refresh_dashboard_widgets(
                     active_filters=active_filters,
                     schema_columns=schema_columns,
                     default_limit=limit,
+                    skip_base_validation=True,
                 )
                 columns, rows = _execute_widget_sql(session.conn, effective_sql)
 

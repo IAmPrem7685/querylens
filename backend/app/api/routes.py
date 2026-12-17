@@ -6,9 +6,12 @@ import asyncio
 import csv
 import io
 import json
+import math
 import queue
 import tempfile
 import threading
+from datetime import date, datetime, time
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -26,8 +29,8 @@ from app.api.rate_limit import enforce_llm_rate_limit, resolve_api_key_override
 from app.config import settings
 from app.data.ingestor import ingest_file, ingest_postgres, ingest_sqlite
 from app.data.profiler import profile_database
-from app.data.schemas import DatabaseProfile
-from app.data.session_store import SessionNotFoundError, session_store
+from app.data.schemas import DatabaseProfile, SemanticNote, TablePreviewResponse
+from app.data.session_store import MAX_GLOSSARY_ENTRIES, SessionNotFoundError, session_store
 from app.data.suggestions import generate_suggested_prompts
 
 router = APIRouter(prefix="/api", tags=["querylens"])
@@ -77,6 +80,37 @@ class RechartRequest(BaseModel):
     """Request body for switching chart type on the latest query result."""
 
     chart_spec: ChartSpec
+
+
+class GlossaryResponse(BaseModel):
+    """Response model for session business glossary endpoints."""
+
+    notes: list[SemanticNote] = Field(default_factory=list)
+
+
+def _serialize_preview_value(value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
+        return None
+    if isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, Decimal):
+        return None if value.is_nan() or value.is_infinite() else float(value)
+    if isinstance(value, (date, datetime, time)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def _build_glossary_response(notes_map: dict[str, SemanticNote]) -> GlossaryResponse:
+    type_order = {"table": 0, "column": 1, "metric": 2}
+    ordered = sorted(
+        notes_map.values(),
+        key=lambda item: (type_order.get(item.target_type, 9), item.target_key.lower()),
+    )
+    return GlossaryResponse(notes=ordered)
 
 
 def _build_suggested_prompts(profile: DatabaseProfile, sample_name: str | None = None) -> list[str]:
@@ -279,7 +313,7 @@ async def stream_query(payload: QueryStreamRequest, request: Request) -> Streami
             init_state = create_initial_state(
                 session_id=sess.session_id,
                 user_prompt=payload.prompt,
-                database_profile=sess.profile.to_prompt_context(),
+                database_profile=sess.get_prompt_context(),
                 chat_history=list(sess.chat_history),
             )
             accumulated: dict[str, Any] = dict(init_state)
@@ -287,6 +321,7 @@ async def stream_query(payload: QueryStreamRequest, request: Request) -> Streami
             configurable: dict[str, Any] = {
                 "db_conn": sess.conn,
                 "database_profile": sess.profile,
+                "session": sess,
                 "max_retries": settings.max_agent_retries,
                 "default_limit": settings.sql_default_limit,
                 "timeout_seconds": settings.sql_query_timeout_seconds,
@@ -517,6 +552,147 @@ def export_latest_csv(session_id: str) -> StreamingResponse:
             "Content-Disposition": f'attachment; filename="querylens_{session_id}.csv"',
         },
     )
+
+
+@router.get("/sessions/{session_id}/tables/{table_name}/preview", response_model=TablePreviewResponse)
+def preview_table_rows(
+    session_id: str,
+    table_name: str,
+    limit: int = 10,
+) -> TablePreviewResponse:
+    """Return a clamped read-only preview of up to 50 rows for a validated table."""
+    try:
+        sess = session_store.get_session(session_id)
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    table_profile = next(
+        (t for t in sess.profile.tables if t.name.lower() == table_name.strip().lower()),
+        None,
+    )
+    if table_profile is None:
+        raise HTTPException(status_code=404, detail=f"Table '{table_name}' not found in session.")
+
+    clamped_limit = max(1, min(int(limit), 50))
+    escaped_table = table_profile.name.replace('"', '""')
+
+    with sess.lock:
+        cursor = sess.conn.execute(f'SELECT * FROM "{escaped_table}" LIMIT {clamped_limit}')
+        columns = [desc[0] for desc in cursor.description] if cursor.description else []
+        raw_rows = cursor.fetchall()
+
+    rows = [
+        {col: _serialize_preview_value(val) for col, val in zip(columns, raw_row)}
+        for raw_row in raw_rows
+    ]
+    return TablePreviewResponse(
+        table_name=table_profile.name,
+        total_rows=table_profile.row_count,
+        columns=columns,
+        rows=rows,
+    )
+
+
+@router.get("/sessions/{session_id}/glossary", response_model=GlossaryResponse)
+def get_session_glossary(session_id: str) -> GlossaryResponse:
+    """List all active semantic notes and metric rules in the session."""
+    try:
+        sess = session_store.get_session(session_id)
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    with sess.lock:
+        return _build_glossary_response(sess.semantic_notes)
+
+
+@router.put("/sessions/{session_id}/glossary", response_model=GlossaryResponse)
+def upsert_session_glossary_note(session_id: str, note: SemanticNote) -> GlossaryResponse:
+    """Validate and upsert a table, column, or metric note into the session glossary."""
+    try:
+        sess = session_store.get_session(session_id)
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    normalized_key = note.target_key
+    if note.target_type == "table":
+        matched_table = next(
+            (t for t in sess.profile.tables if t.name.lower() == note.target_key.lower()),
+            None,
+        )
+        if matched_table is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Table '{note.target_key}' does not exist in active schema.",
+            )
+        normalized_key = matched_table.name
+    elif note.target_type == "column":
+        if "." not in note.target_key:
+            raise HTTPException(
+                status_code=400,
+                detail="Column target_key must be formatted as '<table>.<column>'.",
+            )
+        tbl_part, col_part = note.target_key.split(".", 1)
+        matched_table = next(
+            (t for t in sess.profile.tables if t.name.lower() == tbl_part.strip().lower()),
+            None,
+        )
+        matched_col = (
+            next(
+                (c for c in matched_table.columns if c.name.lower() == col_part.strip().lower()),
+                None,
+            )
+            if matched_table is not None
+            else None
+        )
+        if matched_table is None or matched_col is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Column '{note.target_key}' does not exist in active schema.",
+            )
+        normalized_key = f"{matched_table.name}.{matched_col.name}"
+
+    normalized_note = note.model_copy(update={"target_key": normalized_key})
+
+    with sess.lock:
+        existing_key = next(
+            (
+                k
+                for k, v in sess.semantic_notes.items()
+                if k.lower() == normalized_key.lower() and v.target_type == normalized_note.target_type
+            ),
+            None,
+        )
+        if existing_key is None and len(sess.semantic_notes) >= MAX_GLOSSARY_ENTRIES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Maximum of {MAX_GLOSSARY_ENTRIES} glossary entries per session reached.",
+            )
+        storage_key = existing_key or normalized_key
+        if storage_key in sess.semantic_notes and sess.semantic_notes[storage_key].target_type != normalized_note.target_type:
+            # Disambiguate rare metric key matching a table name.
+            storage_key = f"{normalized_note.target_type}:{normalized_key}"
+        sess.semantic_notes[storage_key] = normalized_note
+        return _build_glossary_response(sess.semantic_notes)
+
+
+@router.delete("/sessions/{session_id}/glossary/{target_key:path}", response_model=GlossaryResponse)
+def delete_session_glossary_note(session_id: str, target_key: str) -> GlossaryResponse:
+    """Remove a semantic note by target_key from the active session glossary."""
+    try:
+        sess = session_store.get_session(session_id)
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    cleaned_key = target_key.strip()
+    with sess.lock:
+        matching_keys = [
+            k
+            for k, v in sess.semantic_notes.items()
+            if k == cleaned_key or k.lower() == cleaned_key.lower() or v.target_key.lower() == cleaned_key.lower()
+        ]
+        for k in matching_keys:
+            sess.semantic_notes.pop(k, None)
+        return _build_glossary_response(sess.semantic_notes)
 
 
 router.include_router(dashboard_router)

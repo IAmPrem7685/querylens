@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
   Loader2,
@@ -40,6 +40,7 @@ interface DashboardViewProps {
   sessionId: string | null;
   profile: DatabaseProfile | null;
   manifest: DashboardManifest | null;
+  insertTokenRequest?: { id: number; token: string } | null;
   onManifestChange: (manifest: DashboardManifest | null) => void;
   onDeepDiveToExplorer: (prompt: string, result: QueryResultPayload) => void;
 }
@@ -48,15 +49,49 @@ export function DashboardView({
   sessionId,
   profile,
   manifest,
+  insertTokenRequest,
   onManifestChange,
   onDeepDiveToExplorer,
 }: DashboardViewProps) {
   const [persona, setPersona] = useState<DashboardPersona>("executive");
   const [promptInput, setPromptInput] = useState("");
   const [editInput, setEditInput] = useState("");
+  const [activePromptTarget, setActivePromptTarget] = useState<"generate" | "edit">("generate");
   const [streaming, setStreaming] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const promptInputRef = useRef<HTMLInputElement | null>(null);
+  const editInputRef = useRef<HTMLInputElement | null>(null);
+  const lastConsumedTokenIdRef = useRef<number | null>(null);
+  const hasManifest = Boolean(manifest);
+
+  useEffect(() => {
+    if (
+      !insertTokenRequest?.token ||
+      !sessionId ||
+      lastConsumedTokenIdRef.current === insertTokenRequest.id
+    ) {
+      return;
+    }
+    lastConsumedTokenIdRef.current = insertTokenRequest.id;
+    const appendToken = (prev: string) => {
+      const prefix = prev ? (/\s$/.test(prev) ? prev : `${prev} `) : "";
+      return `${prefix}${insertTokenRequest.token}`;
+    };
+    const useEditBox = hasManifest && activePromptTarget === "edit";
+    if (useEditBox) {
+      setEditInput(appendToken);
+      window.requestAnimationFrame(() => editInputRef.current?.focus());
+    } else {
+      setPromptInput(appendToken);
+      window.requestAnimationFrame(() => promptInputRef.current?.focus());
+    }
+  }, [insertTokenRequest, sessionId, hasManifest, activePromptTarget]);
+
+  useEffect(() => {
+    setActivePromptTarget(hasManifest ? "edit" : "generate");
+  }, [hasManifest]);
 
   const [filtering, setFiltering] = useState(false);
   const [filterTelemetry, setFilterTelemetry] = useState<{
@@ -71,6 +106,7 @@ export function DashboardView({
   const [explainWidgetTitle, setExplainWidgetTitle] = useState<string | undefined>(undefined);
 
   const abortRef = useRef<AbortController | null>(null);
+  const filterAbortRef = useRef<AbortController | null>(null);
   const manifestRef = useRef<DashboardManifest | null>(manifest);
   manifestRef.current = manifest;
 
@@ -263,19 +299,26 @@ export function DashboardView({
 
   const handleUpdateFilters = async (nextFilters: ActiveFilter[]) => {
     if (!sessionId || !manifest) return;
+    filterAbortRef.current?.abort();
+    const controller = new AbortController();
+    filterAbortRef.current = controller;
     setFiltering(true);
     setErrorMessage(null);
     try {
-      const res = await applyDashboardFilter(sessionId, nextFilters);
+      const res = await applyDashboardFilter(sessionId, nextFilters, controller.signal);
       setAndTrackManifest(res.manifest);
       setFilterTelemetry({
         elapsedMs: res.elapsed_ms,
         refreshedCount: res.refreshed_widget_ids.length,
       });
     } catch (err) {
+      if ((err as Error).name === "AbortError") return;
       setErrorMessage(err instanceof Error ? err.message : "Filter refresh failed.");
     } finally {
-      setFiltering(false);
+      if (filterAbortRef.current === controller) {
+        setFiltering(false);
+        filterAbortRef.current = null;
+      }
     }
   };
 
@@ -442,9 +485,11 @@ export function DashboardView({
 
           <form onSubmit={handlePromptGenerate} className="flex min-w-[260px] flex-1 items-center gap-2">
             <input
+              ref={promptInputRef}
               type="text"
               value={promptInput}
               disabled={streaming}
+              onFocus={() => setActivePromptTarget("generate")}
               onChange={(e) => setPromptInput(e.target.value)}
               placeholder="Or describe a dashboard (e.g., 'Q3 regional revenue and targets')..."
               className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none"
@@ -512,9 +557,11 @@ export function DashboardView({
             </div>
             <form onSubmit={handleSurgicalEdit} className="flex min-w-[260px] flex-1 max-w-md items-center gap-2">
               <input
+                ref={editInputRef}
                 type="text"
                 value={editInput}
                 disabled={streaming}
+                onFocus={() => setActivePromptTarget("edit")}
                 onChange={(e) => setEditInput(e.target.value)}
                 placeholder="Surgical edit (e.g., 'Add a KPI for average order value')..."
                 className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none"

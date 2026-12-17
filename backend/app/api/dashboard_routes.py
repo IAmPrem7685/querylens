@@ -136,7 +136,7 @@ def _stream_dashboard_generation(
             "session_id": sess.session_id,
             "user_prompt": prompt,
             "persona": persona,
-            "database_profile": sess.profile.to_prompt_context(),
+            "database_profile": sess.get_prompt_context(),
             "dashboard_title": "",
             "dashboard_description": "",
             "widget_specs": [],
@@ -292,6 +292,7 @@ async def edit_dashboard_stream(payload: DashboardEditRequest, request: Request)
             llm = _resolve_llm(request, api_key_override)
             with sess.lock:
                 current_manifest = sess.active_dashboard
+                notes_snapshot = dict(sess.semantic_notes)
             assert current_manifest is not None
 
             patch = classify_dashboard_edit(
@@ -299,6 +300,7 @@ async def edit_dashboard_stream(payload: DashboardEditRequest, request: Request)
                 manifest=current_manifest,
                 profile=sess.profile,
                 llm=llm,
+                semantic_notes=notes_snapshot or None,
             )
             event_queue.put(_format_sse("patch_classified", patch.model_dump()))
 
@@ -325,6 +327,7 @@ async def edit_dashboard_stream(payload: DashboardEditRequest, request: Request)
                 max_retries=settings.max_agent_retries,
                 default_limit=settings.sql_default_limit,
                 timeout_seconds=settings.sql_query_timeout_seconds,
+                semantic_notes=notes_snapshot or None,
             )
 
             if patch.action == "remove_widget" and patch.target_widget_id:

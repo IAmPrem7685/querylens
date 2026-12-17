@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MessageSquare, Send, Sparkles, Square } from "lucide-react";
 import type { ChatTurn } from "../types";
 import { AgentTraceStepper } from "./AgentTraceStepper";
@@ -10,6 +10,7 @@ interface ChatPanelProps {
   turns: ChatTurn[];
   activeTurnId: string | null;
   streaming: boolean;
+  insertTokenRequest?: { id: number; token: string } | null;
   onSelectTurn: (turnId: string) => void;
   onSubmitPrompt: (prompt: string) => Promise<void>;
   onStopStream: () => void;
@@ -22,12 +23,31 @@ export function ChatPanel({
   turns,
   activeTurnId,
   streaming,
+  insertTokenRequest,
   onSelectTurn,
   onSubmitPrompt,
   onStopStream,
 }: ChatPanelProps) {
   const [input, setInput] = useState("");
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastConsumedTokenIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (
+      !insertTokenRequest?.token ||
+      !hasSession ||
+      lastConsumedTokenIdRef.current === insertTokenRequest.id
+    ) {
+      return;
+    }
+    lastConsumedTokenIdRef.current = insertTokenRequest.id;
+    setInput((prev) => {
+      const prefix = prev ? (/\s$/.test(prev) ? prev : `${prev} `) : "";
+      return `${prefix}${insertTokenRequest.token}`;
+    });
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  }, [insertTokenRequest, hasSession]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -167,6 +187,7 @@ export function ChatPanel({
           </button>
         )}
         <input
+          ref={inputRef}
           type="text"
           value={input}
           disabled={!hasSession}

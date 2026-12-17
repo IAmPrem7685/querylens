@@ -19,6 +19,44 @@ export function FilterBar({
 }: FilterBarProps) {
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
   const openDropdownRef = useRef<HTMLDivElement | null>(null);
+  const [rangeDrafts, setRangeDrafts] = useState<
+    Record<string, { min_val: string; max_val: string }>
+  >({});
+  const rangeDebounceRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of Object.values(rangeDebounceRef.current)) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    // Sync cleared external activeFilters back into local range drafts.
+    setRangeDrafts((prev) => {
+      const next: Record<string, { min_val: string; max_val: string }> = {};
+      for (const def of filters) {
+        if (def.filter_type === "categorical") continue;
+        const active = activeFilters.find(
+          (f) =>
+            f.source === "global" &&
+            f.table.toLowerCase() === def.table.toLowerCase() &&
+            f.column.toLowerCase() === def.column.toLowerCase()
+        );
+        if (active) {
+          next[def.id] = {
+            min_val: active.min_val != null ? String(active.min_val) : "",
+            max_val: active.max_val != null ? String(active.max_val) : "",
+          };
+        } else if (prev[def.id] && (prev[def.id].min_val || prev[def.id].max_val)) {
+          // Keep empty when cleared externally.
+          next[def.id] = { min_val: "", max_val: "" };
+        }
+      }
+      return next;
+    });
+  }, [activeFilters, filters]);
 
   useEffect(() => {
     if (!openDropdownId) return;
@@ -94,21 +132,40 @@ export function FilterBar({
     value: string
   ) => {
     const existing = findGlobalFilter(def);
-    const nextMin = bound === "min_val" ? value || null : existing?.min_val ?? null;
-    const nextMax = bound === "max_val" ? value || null : existing?.max_val ?? null;
-    if (!nextMin && !nextMax) {
-      upsertGlobalFilter(def, null);
-    } else {
-      upsertGlobalFilter(def, {
-        table: def.table,
-        column: def.column,
-        filter_type: def.filter_type,
-        values: [],
-        min_val: nextMin,
-        max_val: nextMax,
-        source: "global",
-      });
+    const currentDraft = rangeDrafts[def.id] ?? {
+      min_val: existing?.min_val != null ? String(existing.min_val) : "",
+      max_val: existing?.max_val != null ? String(existing.max_val) : "",
+    };
+    const nextMin = bound === "min_val" ? value : currentDraft.min_val;
+    const nextMax = bound === "max_val" ? value : currentDraft.max_val;
+    setRangeDrafts((prev) => ({
+      ...prev,
+      [def.id]: { min_val: nextMin, max_val: nextMax },
+    }));
+
+    const existingTimer = rangeDebounceRef.current[def.id];
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
     }
+
+    rangeDebounceRef.current[def.id] = window.setTimeout(() => {
+      delete rangeDebounceRef.current[def.id];
+      const trimmedMin = nextMin.trim() || null;
+      const trimmedMax = nextMax.trim() || null;
+      if (!trimmedMin && !trimmedMax) {
+        upsertGlobalFilter(def, null);
+      } else {
+        upsertGlobalFilter(def, {
+          table: def.table,
+          column: def.column,
+          filter_type: def.filter_type,
+          values: [],
+          min_val: trimmedMin,
+          max_val: trimmedMax,
+          source: "global",
+        });
+      }
+    }, 220);
   };
 
   const crossFilters = activeFilters.filter((f) => f.source === "cross_filter");
@@ -207,6 +264,11 @@ export function FilterBar({
             }
 
             if (def.filter_type === "date_range") {
+              const draft = rangeDrafts[def.id];
+              const minDisplay =
+                draft?.min_val ?? (active?.min_val ? String(active.min_val) : "");
+              const maxDisplay =
+                draft?.max_val ?? (active?.max_val ? String(active.max_val) : "");
               return (
                 <div
                   key={def.id}
@@ -215,7 +277,7 @@ export function FilterBar({
                   <span className="font-medium text-slate-600">{def.label}:</span>
                   <input
                     type="date"
-                    value={active?.min_val ? String(active.min_val) : ""}
+                    value={minDisplay}
                     min={def.min_val ? String(def.min_val) : undefined}
                     max={def.max_val ? String(def.max_val) : undefined}
                     onChange={(e) => updateRangeFilter(def, "min_val", e.target.value)}
@@ -224,7 +286,7 @@ export function FilterBar({
                   <span className="text-slate-400">–</span>
                   <input
                     type="date"
-                    value={active?.max_val ? String(active.max_val) : ""}
+                    value={maxDisplay}
                     min={def.min_val ? String(def.min_val) : undefined}
                     max={def.max_val ? String(def.max_val) : undefined}
                     onChange={(e) => updateRangeFilter(def, "max_val", e.target.value)}
@@ -234,6 +296,11 @@ export function FilterBar({
               );
             }
 
+            const numDraft = rangeDrafts[def.id];
+            const numMinDisplay =
+              numDraft?.min_val ?? (active?.min_val != null ? String(active.min_val) : "");
+            const numMaxDisplay =
+              numDraft?.max_val ?? (active?.max_val != null ? String(active.max_val) : "");
             return (
               <div
                 key={def.id}
@@ -243,7 +310,7 @@ export function FilterBar({
                 <input
                   type="number"
                   placeholder={def.min_val != null ? String(def.min_val) : "Min"}
-                  value={active?.min_val != null ? String(active.min_val) : ""}
+                  value={numMinDisplay}
                   onChange={(e) => updateRangeFilter(def, "min_val", e.target.value)}
                   className="w-20 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700"
                 />
@@ -251,7 +318,7 @@ export function FilterBar({
                 <input
                   type="number"
                   placeholder={def.max_val != null ? String(def.max_val) : "Max"}
-                  value={active?.max_val != null ? String(active.max_val) : ""}
+                  value={numMaxDisplay}
                   onChange={(e) => updateRangeFilter(def, "max_val", e.target.value)}
                   className="w-20 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700"
                 />

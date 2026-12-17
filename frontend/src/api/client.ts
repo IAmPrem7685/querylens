@@ -7,11 +7,14 @@ import type {
   DashboardPersona,
   DashboardWidget,
   FilterDefinition,
+  GlossaryResponse,
   PlotlyFigure,
   QueryResultPayload,
   RetryAttempt,
+  SemanticNote,
   SessionResponse,
   SpikeExplanation,
+  TablePreviewResponse,
 } from "../types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") || "";
@@ -314,7 +317,8 @@ export async function streamDashboardEdit(
 
 export async function applyDashboardFilter(
   sessionId: string,
-  activeFilters: ActiveFilter[]
+  activeFilters: ActiveFilter[],
+  signal?: AbortSignal
 ): Promise<{
   manifest: DashboardManifest;
   refreshed_widget_ids: string[];
@@ -325,6 +329,7 @@ export async function applyDashboardFilter(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ session_id: sessionId, active_filters: activeFilters }),
+    signal,
   });
   return handleJson(res);
 }
@@ -392,4 +397,49 @@ export async function deepDiveDashboardWidget(
     body: JSON.stringify({ session_id: sessionId, widget_id: widgetId }),
   });
   return handleJson(res);
+}
+
+// --- V2.1 Schema Explorer Pro & Business Glossary ---
+
+export async function fetchTablePreview(
+  sessionId: string,
+  tableName: string,
+  limit = 10
+): Promise<TablePreviewResponse> {
+  const encodedTable = encodeURIComponent(tableName);
+  const res = await fetch(
+    `${API_BASE}/api/sessions/${sessionId}/tables/${encodedTable}/preview?limit=${limit}`
+  );
+  return handleJson<TablePreviewResponse>(res);
+}
+
+export async function fetchGlossary(sessionId: string): Promise<SemanticNote[]> {
+  const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/glossary`);
+  const data = await handleJson<GlossaryResponse>(res);
+  return data.notes;
+}
+
+export async function upsertSemanticNote(
+  sessionId: string,
+  note: SemanticNote
+): Promise<SemanticNote[]> {
+  const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/glossary`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(note),
+  });
+  const data = await handleJson<GlossaryResponse>(res);
+  return data.notes;
+}
+
+export async function deleteSemanticNote(
+  sessionId: string,
+  targetKey: string
+): Promise<SemanticNote[]> {
+  const encodedKey = encodeURIComponent(targetKey);
+  const res = await fetch(`${API_BASE}/api/sessions/${sessionId}/glossary/${encodedKey}`, {
+    method: "DELETE",
+  });
+  const data = await handleJson<GlossaryResponse>(res);
+  return data.notes;
 }

@@ -42,6 +42,10 @@ export default function App() {
   // V2 Dashboard Studio state
   const [dashboardManifest, setDashboardManifest] = useState<DashboardManifest | null>(null);
 
+  // Prompt insertion tokens from Schema Explorer / Table Preview
+  const [explorerInsert, setExplorerInsert] = useState<{ id: number; token: string } | null>(null);
+  const [dashboardInsert, setDashboardInsert] = useState<{ id: number; token: string } | null>(null);
+
   // BYOK API Key modal state (stored only in sessionStorage)
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState(() => getStoredApiKey());
@@ -243,6 +247,15 @@ export default function App() {
     setKeyModalOpen(false);
   };
 
+  const handleInsertPromptToken = (token: string) => {
+    const req = { id: Date.now() + Math.random(), token };
+    if (workspace === "explorer") {
+      setExplorerInsert(req);
+    } else {
+      setDashboardInsert(req);
+    }
+  };
+
   const activeTurn =
     turns.find((t) => t.id === activeTurnId) ??
     [...turns].reverse().find((t) => t.result != null) ??
@@ -251,12 +264,14 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-100">
       <DataSourcePanel
+        sessionId={sessionId}
         profile={profile}
         loading={sourceLoading}
         error={sourceError}
         onUploadFile={handleUploadFile}
         onLoadSample={handleLoadSample}
         onConnectUri={handleConnectUri}
+        onInsertPromptToken={handleInsertPromptToken}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -328,6 +343,7 @@ export default function App() {
               turns={turns}
               activeTurnId={activeTurnId}
               streaming={streaming}
+              insertTokenRequest={explorerInsert}
               onSelectTurn={setActiveTurnId}
               onSubmitPrompt={handleSubmitPrompt}
               onStopStream={handleStopStream}
@@ -354,6 +370,7 @@ export default function App() {
               sessionId={sessionId}
               profile={profile}
               manifest={dashboardManifest}
+              insertTokenRequest={dashboardInsert}
               onManifestChange={setDashboardManifest}
               onDeepDiveToExplorer={handleDeepDiveToExplorer}
             />

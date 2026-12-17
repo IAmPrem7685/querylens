@@ -1,44 +1,126 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
   Database,
   FileSpreadsheet,
   Link2,
   Loader2,
-  Table2,
   Upload,
   X,
 } from "lucide-react";
-import type { DatabaseProfile } from "../types";
+import {
+  deleteSemanticNote,
+  fetchGlossary,
+  fetchTablePreview,
+  upsertSemanticNote,
+} from "../api/client";
+import type { DatabaseProfile, SemanticNote, TablePreviewResponse } from "../types";
+import { SchemaExplorer } from "./SchemaExplorer";
+import { TablePreviewModal } from "./TablePreviewModal";
 
 interface DataSourcePanelProps {
+  sessionId: string | null;
   profile: DatabaseProfile | null;
   loading: boolean;
   error: string | null;
   onUploadFile: (file: File) => Promise<void>;
   onLoadSample: (sample: "sales" | "ecommerce" | "enterprise_saas") => Promise<void>;
   onConnectUri: (uri: string, schema: string) => Promise<void>;
+  onInsertPromptToken: (token: string) => void;
 }
 
 export function DataSourcePanel({
+  sessionId,
   profile,
   loading,
   error,
   onUploadFile,
   onLoadSample,
   onConnectUri,
+  onInsertPromptToken,
 }: DataSourcePanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
   const [modalOpen, setModalOpen] = useState(false);
   const [uriInput, setUriInput] = useState("");
   const [schemaInput, setSchemaInput] = useState("public");
   const [modalError, setModalError] = useState<string | null>(null);
 
-  const toggleTable = (name: string) => {
-    setExpandedTables((prev) => ({ ...prev, [name]: !(prev[name] ?? true) }));
+  // Table preview modal state
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewTableName, setPreviewTableName] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewData, setPreviewData] = useState<TablePreviewResponse | null>(null);
+
+  // Session glossary state
+  const [glossaryNotes, setGlossaryNotes] = useState<SemanticNote[]>([]);
+  const [glossarySaving, setGlossarySaving] = useState(false);
+  const [glossaryError, setGlossaryError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPreviewOpen(false);
+    setPreviewData(null);
+    setGlossaryError(null);
+    if (!sessionId) {
+      setGlossaryNotes([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchGlossary(sessionId)
+      .then((notes) => {
+        if (!cancelled) setGlossaryNotes(notes);
+      })
+      .catch(() => {
+        if (!cancelled) setGlossaryNotes([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  const handlePreviewTable = async (tableName: string) => {
+    if (!sessionId) return;
+    setPreviewTableName(tableName);
+    setPreviewOpen(true);
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const res = await fetchTablePreview(sessionId, tableName, 10);
+      setPreviewData(res);
+    } catch (err) {
+      setPreviewData(null);
+      setPreviewError(err instanceof Error ? err.message : "Failed to load preview.");
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleUpsertNote = async (note: SemanticNote) => {
+    if (!sessionId) return;
+    setGlossarySaving(true);
+    setGlossaryError(null);
+    try {
+      const updated = await upsertSemanticNote(sessionId, note);
+      setGlossaryNotes(updated);
+    } catch (err) {
+      setGlossaryError(err instanceof Error ? err.message : "Failed to save note.");
+    } finally {
+      setGlossarySaving(false);
+    }
+  };
+
+  const handleDeleteNote = async (targetKey: string) => {
+    if (!sessionId) return;
+    setGlossarySaving(true);
+    setGlossaryError(null);
+    try {
+      const updated = await deleteSemanticNote(sessionId, targetKey);
+      setGlossaryNotes(updated);
+    } catch (err) {
+      setGlossaryError(err instanceof Error ? err.message : "Failed to delete note.");
+    } finally {
+      setGlossarySaving(false);
+    }
   };
 
   const handleFiles = async (files: FileList | null) => {
@@ -195,73 +277,28 @@ export function DataSourcePanel({
             Load a sample dataset or upload a file to inspect profiled columns, types, and value ranges.
           </p>
         ) : (
-          <div className="space-y-2.5">
-            <div className="rounded-lg bg-slate-100/80 px-2.5 py-1.5 text-xs text-slate-600">
-              <span className="font-medium text-slate-800">{profile.source_label}</span>{" "}
-              <span className="text-slate-400">({profile.source_type})</span>
-            </div>
-
-            {profile.tables.map((table) => {
-              const isOpen = expandedTables[table.name] ?? true;
-              return (
-                <div
-                  key={table.name}
-                  className="overflow-hidden rounded-lg border border-slate-200 bg-white"
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleTable(table.name)}
-                    className="flex w-full items-center justify-between bg-slate-50/70 px-2.5 py-2 text-left hover:bg-slate-100/70"
-                  >
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      {isOpen ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                      )}
-                      <Table2 className="h-3.5 w-3.5 shrink-0 text-blue-600" />
-                      <span className="truncate font-mono text-xs font-semibold text-slate-800">
-                        {table.name}
-                      </span>
-                    </div>
-                    <span className="shrink-0 text-[10px] font-medium text-slate-500">
-                      {table.row_count.toLocaleString()} rows
-                    </span>
-                  </button>
-
-                  {isOpen && (
-                    <ul className="divide-y divide-slate-100 px-2.5 py-1">
-                      {table.columns.map((col) => (
-                        <li key={col.name} className="py-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate font-mono text-[11px] text-slate-700">
-                              {col.name}
-                            </span>
-                            <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
-                              {col.data_type}
-                            </span>
-                          </div>
-                          {(col.min_value != null || col.null_pct > 0) && (
-                            <div className="mt-0.5 flex flex-wrap gap-x-2 text-[10px] text-slate-400">
-                              <span>distinct: {col.distinct_count}</span>
-                              {col.null_pct > 0 && <span>nulls: {col.null_pct}%</span>}
-                              {col.min_value != null && col.max_value != null && (
-                                <span className="truncate">
-                                  {String(col.min_value)} .. {String(col.max_value)}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <SchemaExplorer
+            profile={profile}
+            glossaryNotes={glossaryNotes}
+            glossarySaving={glossarySaving}
+            glossaryError={glossaryError}
+            onPreviewTable={(tbl) => void handlePreviewTable(tbl)}
+            onInsertPromptToken={onInsertPromptToken}
+            onUpsertNote={handleUpsertNote}
+            onDeleteNote={handleDeleteNote}
+          />
         )}
       </div>
+
+      <TablePreviewModal
+        open={previewOpen}
+        tableName={previewTableName}
+        loading={previewLoading}
+        error={previewError}
+        preview={previewData}
+        onClose={() => setPreviewOpen(false)}
+        onInsertPromptToken={onInsertPromptToken}
+      />
 
       {/* Database URI Modal */}
       {modalOpen && (

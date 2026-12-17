@@ -129,9 +129,18 @@ def prune_schema(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
             chosen_set.add(table_name)
 
     selected = [t for t in available_names if t in chosen_set] or available_names
+    sess = configurable.get("session")
+    if sess is not None and hasattr(sess, "get_prompt_context"):
+        prompt_ctx = sess.get_prompt_context(allowed_tables=set(selected))
+    else:
+        semantic_notes = configurable.get("semantic_notes")
+        prompt_ctx = profile_obj.to_prompt_context(
+            selected_tables=selected,
+            semantic_notes=semantic_notes,
+        )
     return {
         "selected_tables": selected,
-        "database_profile": profile_obj.to_prompt_context(selected_tables=selected),
+        "database_profile": prompt_ctx,
     }
 
 
