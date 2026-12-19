@@ -1,5 +1,7 @@
 # QueryLens — Dual-Workspace Agentic Analytics & Dashboard Studio
 
+**Live Demo:** [https://3-111-113-33.sslip.io/](https://3-111-113-33.sslip.io/)
+
 QueryLens is an Applied AI analytics platform that turns messy spreadsheets (`.xlsx`/`.csv`) and relational SQL databases (SQLite/PostgreSQL) into **AST-verified DuckDB SQL**, **interactive Plotly visualizations**, and **parallel multi-widget dashboards**—with Zero-LLM global & click-to-cross-filtering, surgical conversational edits, and deterministic spike root-cause attribution.
 
 ---
